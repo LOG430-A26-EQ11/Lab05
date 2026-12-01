@@ -6,6 +6,7 @@ Auteurs : Gabriel C. Ullmann, Fabio Petrillo, 2025
 
 import json
 import uuid
+from unittest.mock import Mock
 from logger import Logger
 import pytest
 from store_manager import app
@@ -21,7 +22,7 @@ def test_health(client):
     assert result.status_code == 200
     assert result.get_json() == {'status':'ok'}
 
-def test_stock_flow(client):
+def test_stock_flow(client, monkeypatch):
     """Smoke test for complete stock management flow"""
     logger = Logger.get_instance("test")
     
@@ -62,12 +63,21 @@ def test_stock_flow(client):
     
     # Create a user for the order. User emails MUST be unique.
     random_email_address = f"t{uuid.uuid1()}@example.com"
-    user_data = {'name': 'Test User', 'email': random_email_address}
+    user_data = {'name': 'Test User', 'email': random_email_address, 'user_type_id': 1}
+    producer = Mock()
+    monkeypatch.setattr('orders.commands.write_user.UserEventProducer', lambda: producer)
     response = client.post('/users',
                           data=json.dumps(user_data),
                           content_type='application/json')
     assert response.status_code == 201, f"Failed to create user: {response.get_json()}"
     user_id = response.get_json()['user_id']
+    producer.get_instance().send.assert_called_once()
+    topic, = producer.get_instance().send.call_args.args
+    event = producer.get_instance().send.call_args.kwargs['value']
+    assert topic == 'user-events'
+    assert event['event'] == 'UserCreated'
+    assert event['id'] == user_id
+    assert event['user_type_id'] == user_data['user_type_id']
     logger.debug(f"Created user with ID: {user_id}")
     
     # 4. Create an order with 2 units (POST /orders)
